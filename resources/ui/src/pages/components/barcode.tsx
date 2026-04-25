@@ -107,10 +107,18 @@ const Barcode: React.FC = () => {
     html5QrcodeScanner = new Html5QrcodeScanner(
       "reader",
       {
-        fps: 60,
+        fps: 15,
         qrbox: { width: qrboxWidth, height: qrboxHeight },
         rememberLastUsedCamera: true,
         supportedScanTypes: [Html5QrcodeScanType.SCAN_TYPE_CAMERA],
+        experimentalFeatures: {
+          useBarCodeDetectorIfSupported: true,
+        },
+        videoConstraints: {
+          facingMode: "environment",
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
       },
       false
     );

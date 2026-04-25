@@ -1,331 +1,417 @@
-# Food analyzer app
+# Food Analyzer App
 
-**Food analyzer app** is a personalized GenAI nutritional webapp for your shopping and cooking recipes built with serverless architecture and generative AI capabilities. It was first created as the winner of the AWS Hackathon France 2024 and then introduced at several AWS Summit.
+**Food Analyzer** is a personalized GenAI nutritional web app for shopping and cooking, built with a fully serverless AWS architecture. It was first created as the winner of the AWS Hackathon France 2024 and has since been showcased at several AWS Summits.
 
-- Customers use their cell phone to scan a bar code of a product to get the explanations of the ingredients and nutritional information of a grocery product personalized with your allergies and diet.
-- Customers can also take a picture of food products and discover 3 personalized recipes based on their food preferences.
-
-The back-end of the app is made using AWS services such as:
-- Amazon Cognito
-- AWS LambdaURL
-- Amazon DynamoDB
-- Amazon S3
-- Amazon Bedrock
-
-The app is designed to have minimal code, be extensible, scalable, and cost-efficient. It uses Lazy Loading to reduce cost and ensure the best user experience.
-
-We developed this exhibit to create an interactive serverless application using generative AI services. 
-
-
-## Features overview
-
-- **Personalized product information**: Curious about what is in a product and if it is good for you?
-Just scan the barcode with the app for an explained list of ingredients/allergens and a personalized summary based on your preferences, health goals, and dietary restrictions. The app provides direct allergen detection and quantitative nutritional analysis using data from Open Food Facts.
-
-- **Personalized recipe generator**: Capture multiple photos of ingredients in your fridge and pantry, and the app will generate recipes based on your preferences using those ingredients.
-
+- Scan a product barcode to get a personalized breakdown of ingredients, allergens, and nutritional information tailored to your health goals and dietary restrictions.
+- Take photos of food in your fridge or pantry to generate three personalized recipes, complete with AI-generated images and step-by-step cooking instructions.
 
 ## Demo
+
 ![Demo GIF](img/FoodLens.gif)
 
+---
 
 ## Table of Contents
 
 - [Architecture](#architecture)
 - [Features](#features)
-  - [Personalized product information](#personalized-product-information)
-  - [Personalized recipe generator](#personalized-recipe-generator)
 - [Key Functional Highlights](#key-functional-highlights)
 - [Key Technical Features](#key-technical-features)
+- [Setup and Installation](#setup-and-installation)
+- [Running Locally](#running-locally)
+- [Requirements](#requirements)
+- [Runtime Versions](#runtime-versions)
+- [Resources](#resources)
 - [License](#license)
 
-## Architecture 
+---
 
-The architecture of the application can be split in 4 blocks:
+## Architecture
 
-- Frontend and Auth
-- Product Management
-- Product Summary
-- Recipe Generator
+The application is split into four blocks:
+
+| Block | AWS Services |
+|---|---|
+| Frontend & Auth | CloudFront, S3, Cognito, Lambda@Edge, IAM |
+| Product Management | Lambda, DynamoDB, Open Food Facts API |
+| Product Summary | Lambda, Bedrock (Claude 3 Haiku — streaming) |
+| Recipe Generator | Lambda, Bedrock (Claude 3 Sonnet + Nova Canvas) |
 
 ![Technical diagram](img/architecture.jpg)
 
-#### Frontend and Auth:
+### Frontend and Auth
 
-- **Implementation**: Using Amazon CloudFront, Amazon S3 for the static website, AWS IAM, Amazon Cognito for authentication.
-- **Lambda URL Functions**: AWS Lambda ensured serverless computing, optimizing costs and enhancing overall performance.
-- To protect the LambdaURLs, we used Amazon CloudFront secured with Lambda@Edge to authenticate with Amazon Cognito and signed requests.
+- React 18 + TypeScript + Vite UI hosted on **Amazon S3**, served via **Amazon CloudFront**.
+- Authentication handled by **Amazon Cognito** (User Pool + Identity Pool).
+- A **Lambda@Edge** function intercepts every request to CloudFront, verifies the Cognito JWT, and signs requests to Lambda URLs using `AWS_IAM`. This replaces the need for an API Gateway and avoids its 30-second timeout.
 
+### Product Management
 
-#### Product Management:
+- When a barcode is scanned, a **Python Lambda** calls the [Open Food Facts API](https://world.openfoodfacts.org/) to retrieve raw product data.
+- Results (ingredients, allergens, nutritional data, labels) are stored in **Amazon DynamoDB** for lazy-loading on repeat scans.
+- Allergen detection uses structured `allergens_tags` from the API rather than text parsing, eliminating false positives.
 
-- **Implementation**: Using AWS Lambda for server-side logic and a database from [Open Food Facts](https://fr.openfoodfacts.org/) accessed through APIs.
-- **Data Integration**: The app retrieves allergen tags and nutritional data (calories, sugars, fats, proteins, etc.) from Open Food Facts API for accurate, data-driven recommendations.
-- **Product Thumbnails**: Real product images are displayed as 60x60px thumbnails next to product names, sourced directly from Open Food Facts database for visual product identification.
-- **Safety Features**: Direct allergen detection from API data ensures reliable allergen warnings without relying solely on ingredient text parsing.
+### Product Summary
 
-#### Product Summary and Generative Recipe:
+- A **Node.js Lambda** (streaming) calls **Claude 3 Haiku** via Amazon Bedrock to generate a personalized product summary in Markdown, streamed back to the user in real time using Lambda URL streaming.
+- Lazy loading: the prompt hash is used as a DynamoDB key — identical requests are served from cache with zero LLM cost.
 
-- **Implementation**: Using AWS Lambda for server-side logic, Amazon Bedrock as a generative artificial intelligence (GenAI) building platform, Anthropic Claude as Large Language Models (LLM) and Amazon Nova Canvas for generating images.
+### Recipe Generator
 
-- **AI Model Development**: Choosing the LLM model had an impact on response quality and latency. Ultimately, we chose Anthropic Claude 3 Haiku as a good ratio between latency and quality.
+- A **Python Lambda** uses **Claude 3 Sonnet** (vision) to detect food ingredients from one or more uploaded photos.
+- A second Lambda calls **Claude 3 Sonnet** to generate three recipes (easy / medium / hard) as structured JSON, respecting user dietary restrictions.
+- **Amazon Nova Canvas** generates a food image for each recipe in parallel to minimize latency.
+- A final Lambda streams step-by-step cooking instructions using **Claude 3 Haiku** via Lambda URL streaming.
 
-- **AI-Generated Images**: Prompting for an image is very sensitive and was a challenge to generate an image that truly highlights the nutritive features of products. To craft the prompt, we used a first LLM to generate the prompt based on product nutritive features. This technique is similar to a self-querying for vector databases. Using multi-shot prompt-engineering also helped a lot to improve the quality of the prompt. Images are generated using Amazon Nova Canvas.
+---
 
 ## Features
 
-### Personalized product information
+### Personalized Product Information
 
 <p align="center">
-  <img src="img/barcode_home_1.jpg" style="border: 1px solid black; border-radius: 10px; margin: 5px;" width="200" />
+  <img src="img/barcode_home_1.jpg" style="border-radius:10px;margin:5px" width="200"/>
 </p>
 
-#### Bar code scanning
+#### Barcode Scanning
 
-- **Strategy**: "Do not reinvent the wheel"
+Point your camera at any grocery product barcode (EAN-13 / UPC-A). The app uses `html5-qrcode` with Chrome's native `BarcodeDetector` API for reliable 1D barcode detection.
 
-- **Implementation**: Bar code scanners have been there for a long time, we picked an open source library that was compatible with our stack. With time constraint, we did not spend much time on library comparison, focusing on having a working prototype rather than finding the perfect one. "Perfect is the enemy of good".
+> **Tip**: Use **Google Chrome** for best scanner performance. Safari does not support the native BarcodeDetector API.
 
 <p align="center">
-  <img src="img/barcode_scan_1.jpg" style="border: 1px solid black; border-radius: 10px; margin: 5px;" width="200" />
+  <img src="img/barcode_scan_1.jpg" style="border-radius:10px;margin:5px" width="200"/>
 </p>
 
-#### Summary
+#### Ingredient Summary & Allergen Detection
 
-- **Strategy**: Acknowledging the diversity of user preferences and dietary needs, our app incorporates a robust personalization feature. Beyond providing raw data, the app aims to educate users about the nutritional implications of their choices.
-
-- **Implementation**: Users feel a sense of ownership and connection as the app tailors its insights to align with their individual health goals and dietary constraints. Incorporating concise and informative content within the app ensures that users understand the significance of various nutritional components. This educational aspect transforms the app into a learning tool, fostering a deeper connection with users seeking to enhance their nutritional literacy.
+- Ingredients explained in plain language, personalized to your health goals and allergies.
+- Direct allergen detection from Open Food Facts `allergens_tags` — no guesswork.
+- Nutri-Score, NOVA group, and Eco-Score badges displayed inline.
+- Nutritional progress bars (calories, sugars, proteins, salt per 100g).
 
 <p align="center">
-  <img src="img/barcode_img1.jpg" style="border: 1px solid black; border-radius: 10px; margin: 5px;" width="200" />
-  <img src="img/barcode_img2.jpg" style="border: 1px solid black; border-radius: 10px; margin: 5px;" width="200" />
-  <img src="img/barcode_img3.jpg" style="border: 1px solid black; border-radius: 10px; margin: 5px;" width="200" />
-  <img src="img/barcode_img4.jpg" style="border: 1px solid black; border-radius: 10px; margin: 5px;" width="200" />
+  <img src="img/barcode_img1.jpg" style="border-radius:10px;margin:5px" width="200"/>
+  <img src="img/barcode_img2.jpg" style="border-radius:10px;margin:5px" width="200"/>
+  <img src="img/barcode_img3.jpg" style="border-radius:10px;margin:5px" width="200"/>
+  <img src="img/barcode_img4.jpg" style="border-radius:10px;margin:5px" width="200"/>
 </p>
 
-#### AI-Generated Image as visual cues
+#### AI-Generated Visual Cue
 
-- **Strategy**: To captivate users' attention and communicate key nutritional information effectively, our app employs AI-generated images.
-
-- **Implementation**: Amazon Bedrock offers an out-of-the-box developer experience in generating visually striking representations of scanned products. If a product contains excessive sugar, for example, the AI image surrounds it with a visual depiction of sugar, serving as an engaging and memorable visual cue.
+Amazon Nova Canvas generates a product image with visual highlights of key nutritional features (e.g. a product high in sugar is shown surrounded by sugar cubes). The prompt itself is generated by a first LLM call — a self-querying technique that significantly improves image relevance.
 
 <p align="center">
-  <img src="img/barcode_img5.jpg" style="border: 1px solid black; border-radius: 10px; margin: 5px;" width="200" />
+  <img src="img/barcode_img5.jpg" style="border-radius:10px;margin:5px" width="200"/>
 </p>
 
-### Personalized recipe generator
+### Personalized Recipe Generator
 
 <p align="center">
-  <img src="img/recipe_home.jpg" style="border: 1px solid black; border-radius: 10px; margin: 5px;" width="200" />
+  <img src="img/recipe_home.jpg" style="border-radius:10px;margin:5px" width="200"/>
 </p>
 
-#### Food aliment detection
+#### Food Detection from Photos
 
-- **Strategy**: Extract ingredients from multiple images, works well on fruits and vegetables. Users can capture their entire fridge and pantry to enable comprehensive meal planning.
-
-- **Implementation**: We use Anthropic Claude 3 Sonnet on Amazon Bedrock with its vision capabilities to extract only food elements from the images. This allows us to focus on the food elements and ignore the background or other elements in the images. Claude 3 is a multi-modal model that can handle both text and images. The output is a list of ingredients present across all captured images. The backend processes multiple images via the `list_images_base64` array parameter.
-
-- **Prompt Engineering**: To exploit the full potential of the model, we use a system prompt. A system prompt is a way to provide context, instructions, and guidelines to Claude before presenting it with a question or task. By using a system prompt, you can set the stage for the conversation, specifying Claude's role, personality, tone, or any other relevant information that will help it to better understand and respond to the user's input.
+Take one or more photos of ingredients in your fridge or pantry. Claude 3 Sonnet (vision) extracts only food elements, ignoring backgrounds and non-food objects.
 
 ```python
-  system_prompt="You have perfect vision and pay great attention to ingredients in each picture, you are very good at detecting food ingredients on images"
+system_prompt = "You have perfect vision and pay great attention to ingredients in each picture, you are very good at detecting food ingredients on images"
 ```
 
 <p align="center">
-  <img src="img/recipe_1.jpg" style="border: 1px solid black; border-radius: 10px; margin: 5px;" width="200" />
-  <img src="img/recipe_ingredients.jpg" style="border: 1px solid black; border-radius: 10px; margin: 5px;" width="200" />
+  <img src="img/recipe_1.jpg" style="border-radius:10px;margin:5px" width="200"/>
+  <img src="img/recipe_ingredients.jpg" style="border-radius:10px;margin:5px" width="200"/>
 </p>
 
-#### Recipe proposal
+#### Recipe Proposals
 
-- **Strategy**: Generate 3 recipes from ingredients matched in the pictures:
-  - Easy recipe with few ingredients and made in less than 15 minutes
-  - Medium recipe with more ingredients and intermediate complexity
-  - Hard recipe with even more ingredients and high complexity.
-Each recipe must also respect the user's dietary restrictions and allergies.
+Three recipes are generated based on detected ingredients and your dietary preferences:
 
-- **Implementation**: We use Claude 3 Sonnet to generate the 3 recipes. Each recipe contains the following JSON information:
+| Difficulty | Description |
+|---|---|
+| Easy | Few ingredients, under 15 minutes |
+| Medium | More ingredients, intermediate complexity |
+| Hard | Full recipe, high complexity |
 
-```json 
+Each recipe includes title, description, ingredients, preparation time, cooking time, and an AI-generated image from Nova Canvas.
+
+```json
 {
-      "recipe_title": "Succulent Grilled Cheese Sandwich",
-      "description": "A classic comforting and flavorful dish, perfect for a quick meal",
-      "difficulty": "easy",
-      "ingredients": ["bread", "cheese", "butter"],
-      "additional_ingredients": ["ham", "tomato"],
-      "preparation_time": 5,
-      "cooking_time": 6
+  "recipe_title": "Succulent Grilled Cheese Sandwich",
+  "description": "A classic comforting dish, perfect for a quick meal",
+  "difficulty": "easy",
+  "ingredients": ["bread", "cheese", "butter"],
+  "additional_ingredients": ["ham", "tomato"],
+  "preparation_time": 5,
+  "cooking_time": 6
 }
 ```
 
-- **Image Generation**: Once we have the recipe title and description, we use Amazon Nova Canvas to generate the image of the recipe. We generate images in parallel to reduce the latency of the response.
-
 <p align="center">
-  <img src="img/recipe_proposition.jpg" style="border: 1px solid black; border-radius: 10px; margin: 5px;" width="200" />
+  <img src="img/recipe_proposition.jpg" style="border-radius:10px;margin:5px" width="200"/>
 </p>
 
-#### Step by step recipe
+#### Step-by-Step Recipe (Streamed)
 
-- **Strategy**: Generate a step by step recipe for the user to follow.
-
-- **Implementation**: We use Anthropic Claude 3 Haiku on Amazon Bedrock to generate the step by step recipe. The steps are streamed to the user to reduce the latency of the response, we leverage lambda URL streaming. This method ensures smoother access to text content, improving user experience and interaction.
-
-The output format is a Markdown file to faciliate the display of the recipe on the website. It also greatly simplifies the parsing of the recipe by the front-end when using streaming mode.
+Claude 3 Haiku generates detailed cooking instructions streamed to the browser in real time via Lambda URL response streaming. Output is Markdown for clean rendering.
 
 <p align="center">
-  <img src="img/recipe_step_by_step.jpg" style="border: 1px solid black; border-radius: 10px; margin: 5px;" width="200" />
+  <img src="img/recipe_step_by_step.jpg" style="border-radius:10px;margin:5px" width="200"/>
 </p>
+
+---
 
 ## Key Functional Highlights
 
-**Picking the Right AI Model**
+**Model Selection**
 
-- **Challenge**: The selection of the Language Model (LM) significantly influenced both response latency and quality, posing a critical decision point.
+| Task | Model |
+|---|---|
+| Ingredient & allergen analysis | Claude 3 Haiku |
+| Product summary (streaming) | Claude 3 Haiku |
+| Recipe generation, food detection from images | Claude 3 Sonnet |
+| AI image generation | Amazon Nova Canvas |
 
-- **Solution**: Following a comprehensive assessment of various models, we've chosen the following Anthropic Claude models for different components within the app:
-  - **Barcode scanning image generation**: Utilizing Amazon Nova Canvas.
-  - **Recipe fridge photograph food aliment detection**: Utilizing Anthropic Claude 3 Sonnet to extract food ingredients from images.
-  - **Recipe proposals, Product ingredients**: Leveraging Anthropic Claude 3 Sonnet. Sonnet was selected for cases where the output needed to be parsed for other tasks or displayed using HTML components.
-  - **Product summary, and recipe steps**: Utilizing Anthropic Claude 3 Haiku was favored for enhancing user experience by displaying results in streaming mode, and because the output was solely intended for display, enabling us to designate the output type as markdown.
+**Lazy Loading to Reduce Cost**
 
-**Use Lazy Loading to reduce cost/bandwidth**
+Responses are cached in DynamoDB using the hash of the prompt as the key. Repeat requests for the same product + language + preferences hit cache and skip the LLM entirely.
 
-- **Challenge**: Generative AI is costly in price and bandwidth. We wanted to be frugal and efficient when running in packed events.
+**User Personalization**
 
-- **Solution**: Using Lazy loading with the key being the hash of the prompt allow us to reduce cost and deliver response faster.
+Dietary preferences (allergies, health goals, dietary style) are stored in `localStorage` and injected as a header block into every LLM prompt dynamically.
 
-**Prompt Engineering for AI Image Generation**
+**Multi-language Support**
 
-- **Challenge**: Crafting a prompt for generating AI images that effectively highlighted nutritional features posed a nuanced challenge.
+The UI supports English, French, Spanish, Italian, and Arabic. The LLM is instructed to respond in the user's selected language — no separate prompt per language is needed.
 
-- **Solution**: Leveraging a two-step approach, we utilized a first LLM to generate a prompt based on product nutritional features. This self-querying technique (akin to a self-querying process for a vector database) was complemented by incorporating multi-shot prompting. This method significantly improved the quality and relevance of the generated images, ensuring that users received visually compelling representations of product features.
+**Dietary and Religious Labels**
 
-**User Personalization Complexity**
+Vegan, vegetarian, halal, and kosher status is detected from Open Food Facts `labels_tags` and `categories` fields — not inferred from ingredient text — reducing LLM hallucination.
 
-- **Challenge**: Integrating personalized dietary preferences and restrictions into the model presented complexity.
-
-- **Solution**: To enhance the LLM's understanding, we dynamically incorporated a header in our prompt containing personalized allergy and diet inputs. This approach significantly improved the accuracy and relevance of the LLM's responses, ensuring a tailored experience for users. Personalized prompts became a cornerstone in delivering precise and relevant information based on individual preferences.
-
-<p align="center">
-  <img src="img/preferences.jpg" style="border: 1px solid black; border-radius: 10px; margin: 5px;" width="200" />
-</p>
-
-**Multi language support**
-
-- **Challenge**: Present the application in multiple languages
-
-- **Solution**: The same prompt is utilized, but the LLM is instructed to generate the output in a specific language, catering to the user's language preference (English, French, Spanish, Italian, Arabic). The UI includes comprehensive translations for all features including allergen warnings, ingredient descriptions, and nutritional information.
-
-**Direct Allergen Detection and Nutritional Analysis**
-
-- **Challenge**: Ensuring accurate allergen warnings and providing quantitative nutritional recommendations based on user health goals.
-
-- **Solution**: Integrated Open Food Facts API to retrieve `allergens_tags` and `nutriments` fields. The app filters key nutritional data (calories, sugars, fats, proteins, salt, fiber) and stores them in DynamoDB. Product summaries now include:
-  - Direct allergen detection with prominent warnings
-  - Specific nutritional values (e.g., "539 kcal/100g", "56.3g sugars")
-  - Health goal-specific recommendations (weight loss, muscle gain, etc.)
-  - Dietary preference compatibility (keto, low carb, low sodium)
-  
-  A custom `DecimalEncoder` handles DynamoDB Decimal type serialization to JSON, ensuring proper data formatting in API responses.
-
-**Dietary Labels and Religious Requirements**
-
-- **Challenge**: Accurately identifying vegan, vegetarian, halal, and kosher products without relying solely on ingredient text parsing.
-
-- **Solution**: Integrated `labels_tags` and `categories` fields from Open Food Facts API. The app now provides:
-  - Direct vegan/vegetarian detection from product labels
-  - Halal and kosher certification identification
-  - Category-based product context for better recommendations
-  - Religious requirement matching with clear certification status
-  - Fallback to ingredient analysis when labels are unavailable
-  
-  This reduces LLM hallucination and provides more confident dietary and religious compatibility assessments.
+---
 
 ## Key Technical Features
 
-**AWS Lambda URL & Amazon CloudFront**
-- **Challenge**: Calling an LLM to execute some tasks in a request response mode can be slow.
+**Lambda URL + CloudFront + Lambda@Edge**
 
-- **Solution**: To address the 30-second timeout of an API Gateway endpoint, the selected approach involves utilizing an AWS Lambda URL via Amazon CloudFront. Within Amazon CloudFront, a Lambda@Edge function is triggered for each request, responsible for verifying user authentication against Amazon Cognito. If authentication is successful, the Lambda@Edge function signs the request to the Lambda URL (which utilizes `AWS_IAM` as the authentication method). While utilizing a Lambda URL offers a feasible solution, it's essential to acknowledge that opting for AWS AppSync presents an alternative offering additional benefits. AWS AppSync offers an alternative solution, featuring built-in authentication and authorization mechanisms that seamlessly meet these needs. However, for this demo app, we opted to use Lambda URL instead.
+Avoids the 30-second API Gateway timeout. Lambda@Edge authenticates each request against Cognito and signs it to the downstream Lambda URL (`AWS_IAM` auth type).
 
-**Amazon Bedrock synchronous/asynchronous response**
+**Streaming Responses**
 
-- **Challenge**: Obtaining the response from Amazon Bedrock can occur either in a request/response mode or in a streaming mode, wherein the Lambda initiates streaming the response instead of awaiting the entire response to be generated.
+Product summary and step-by-step recipe use Lambda URL `RESPONSE_STREAM` invoke mode. The frontend reads the stream chunk by chunk, displaying text as it arrives.
 
-- **Solution**: Some sections of the application operate in request/response mode (such as `Product ingredients description` or retrieving the three recipe proposals), while another part (`Product summary`, `Getting the Step-by-Step Recipe`) employs streaming mode to demonstrate both implementation methods.
+**Parallel Image Generation**
 
-**Illustrated Use Cases of the GenAi Application**
+Recipe images are generated in parallel (one Nova Canvas call per recipe) to avoid sequential latency.
 
-- **Text generation** - Amazon Bedrock utilizes Anthropic Claude 3 Haiku to generate the product summary.
-- **Text to image** - Amazon Bedrock utilizes Amazon Nova Canvas to generate an image of the product.
-- **Image to text** - Anthropic Claude 3 Sonnet is leveraged by Amazon Bedrock to identify food elements in the image.
+**Serverless Cost Model**
 
-## Installation
+Pay-per-request DynamoDB, Lambda invocations billed per ms, CloudFront CDN — the app costs near zero at low usage and scales automatically.
+
+---
+
+## Setup and Installation
+
+### Prerequisites
+
+Make sure the following are installed and configured before deploying:
+
+| Tool | Version | Install |
+|---|---|---|
+| Node.js | 18+ | [nodejs.org](https://nodejs.org/en/download) |
+| AWS CLI | v2 | [Instructions](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) |
+| AWS CDK | 2.x | `npm install -g aws-cdk` |
+
+Configure the AWS CLI for `us-east-1`:
+
+```sh
+aws configure
+# Enter your Access Key ID, Secret Access Key, region: us-east-1, output: json
+```
+
+### Step 1 — Clone the repository
+
+```sh
+git clone https://github.com/aws-samples/serverless-genai-food-analyzer-app.git
+cd serverless-genai-food-analyzer-app
+```
+
+### Step 2 — Install dependencies
 
 ```sh
 npm install
 ```
 
-### Deploy
-
-* For simplicity, deploy the stack in the `us-east-1` region.
+### Step 3 — Bootstrap CDK (first time only, once per AWS account/region)
 
 ```sh
-cdk deploy
+cdk bootstrap aws://<YOUR_ACCOUNT_ID>/us-east-1
 ```
 
-### Try it
+Replace `<YOUR_ACCOUNT_ID>` with your 12-digit AWS account ID (find it with `aws sts get-caller-identity`).
 
-#### Create a User
+### Step 4 — Build
 
-Before accessing the application, ensure you've established a user account in Amazon Cognito. To accomplish this, navigate to the AWS Console, then Amazon Cognito, and locate a user pool named something similar to `AuthenticationFoodAnalyzerUserPoolXXX`.
+```sh
+npm run build
+```
 
-#### Access the App
+### Step 5 — Deploy
 
-Check the stack outputs for a URL resembling `Food analyzer app.domainName`. Paste this URL into your browser, log in with the previously created user, and start enjoying the app.
+```sh
+cdk deploy --require-approval never
+```
 
-## Running locally
+Deployment takes approximately 5–10 minutes. At the end you will see output like:
 
-You can run this vite react app locally following these steps.
+```
+Outputs:
+FoodAnalyzer.domainName = dXXXXXXXXXXXX.cloudfront.net
+FoodAnalyzer.AuthenticationUserPoolXXX = us-east-1_XXXXXXX
+```
 
-### 1. Deploy infrastructure to AWS
+### Step 6 — Create a Cognito user
 
-Follow [instructions above](#installation) to deploy the cdk app.
+```sh
+# Create user
+aws cognito-idp admin-create-user \
+  --user-pool-id <USER_POOL_ID> \
+  --username your@email.com \
+  --user-attributes Name=email,Value=your@email.com Name=email_verified,Value=true \
+  --region us-east-1
 
-### 2. Obtain environment configuration
+# Set permanent password (skip the forced-reset flow)
+aws cognito-idp admin-set-user-password \
+  --user-pool-id <USER_POOL_ID> \
+  --username your@email.com \
+  --password "YourPassword123!" \
+  --permanent \
+  --region us-east-1
+```
 
-Grab the `aws-exports.json` from the Amazon CloudFront distribution endpoint you obtained from the CDK Output, and save it into `./resources/ui/public/` folder.
+Replace `<USER_POOL_ID>` with the value from the CDK output (`FoodAnalyzer.AuthenticationUserPoolXXX`).
 
-The URL is something like:
+### Step 7 — Open the app
 
-`https://dxxxxxxxxxxxx.cloudfront.net/aws-exports.json`
+Navigate to the CloudFront URL from the CDK output:
 
-### 3. Run local dev server
+```
+https://dXXXXXXXXXXXX.cloudfront.net
+```
+
+Log in with the email and password you just created.
+
+---
+
+## Running Locally
+
+You can run the React frontend locally against the deployed AWS backend.
+
+### 1. Deploy infrastructure
+
+Follow [Setup and Installation](#setup-and-installation) above to deploy the CDK stack first.
+
+### 2. Download the runtime config
+
+```sh
+curl https://<YOUR_CLOUDFRONT_DOMAIN>/aws-exports.json \
+  -o resources/ui/public/aws-exports.json
+```
+
+This file contains your Cognito User Pool ID, Client ID, Identity Pool ID, and API domain — all generated during CDK deployment.
+
+### 3. Start the local dev server
 
 ```sh
 cd resources/ui
+npm install
 npm run dev
 ```
 
+The app will be available at `http://localhost:5173`.
+
+---
+
+## Deploying Frontend Updates Only
+
+When you change only the React UI (no CDK infrastructure changes), you can skip a full `cdk deploy` and push just the built assets directly to S3:
+
+```sh
+# Build
+cd resources/ui && npm run build && cd ../..
+
+# Get the hosting bucket name
+BUCKET=$(aws cloudformation describe-stack-resources \
+  --stack-name FoodAnalyzer \
+  --query "StackResources[?contains(LogicalResourceId,'HostingBucket')].PhysicalResourceId" \
+  --output text)
+
+# Sync to S3
+aws s3 sync resources/ui/dist/ s3://$BUCKET/ --delete
+
+# Invalidate CloudFront cache
+DIST_ID=$(aws cloudfront list-distributions \
+  --query "DistributionList.Items[?Comment=='FoodAnalyzer UI'].Id" \
+  --output text)
+aws cloudfront create-invalidation --distribution-id $DIST_ID --paths "/*"
+```
+
+---
+
 ## Requirements
 
-- [Node.js 18+](https://nodejs.org/en/) must be installed on the deployment machine. ([Instructions](https://nodejs.org/en/download/))
+- **Node.js 18+** — [nodejs.org](https://nodejs.org/en/)
+- **AWS CLI v2** — [Installation guide](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)
+- **AWS CDK v2** — `npm install -g aws-cdk`
+- **AWS Account** with access to `us-east-1`
+- **Amazon Bedrock** — The following models are used and must be accessible in `us-east-1` (auto-enabled in modern AWS accounts):
+  - `anthropic.claude-3-haiku-20240307-v1:0`
+  - `anthropic.claude-3-sonnet-20240229-v1:0`
+  - `amazon.nova-canvas-v1:0`
 
-- [AWS CLI 2+](https://docs.aws.amazon.com/cli/latest/userguide/cli-chap-welcome.html) must be installed on the deployment machine. ([Instructions](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html))
+---
 
 ## Runtime Versions
 
-The application uses the following AWS Lambda runtimes:
+| Runtime | Used by |
+|---|---|
+| Node.js 24.x | Product summary Lambda, recipe steps Lambda, auth Lambda@Edge |
+| Python 3.14 | Barcode ingredients Lambda, barcode image Lambda, recipe proposals Lambda, recipe image Lambda |
 
-- **Node.js 24.x** - For TypeScript Lambda functions (product summary, recipe steps, authentication)
-- **Python 3.12** - For Python Lambda functions (barcode scanning, image analysis, recipe generation)
+---
 
-The Node.js functions were upgraded to Node.js 24 in December 2025 to leverage the latest features including improved HTTP performance (Undici 7), explicit resource management, and enhanced async context handling. See [NODEJS_24_UPGRADE.md](./NODEJS_24_UPGRADE.md) for details.
+## Troubleshooting
+
+**Barcode scanner shows blurry image or doesn't detect barcodes**
+- Use **Google Chrome** — Safari does not support the native `BarcodeDetector` API required for 1D barcode scanning.
+- Ensure good lighting and hold the barcode steady within the scan box.
+- As a fallback, enable dev mode in the browser console to type barcodes manually:
+  ```js
+  localStorage.setItem("devMode", "true"); location.reload();
+  ```
+  Then use the text input on the Scan page. Test with `3017620422003` (Nutella) or `5000112637939` (Coca-Cola).
+
+**Lambda deployment fails with `MemorySize` error**
+- New AWS accounts may have a default Lambda memory limit of 3008 MB. Open `lib/food-analyzer-stack.ts` and change all `memorySize: 10240` values to `memorySize: 3008`, then redeploy.
+
+**`cdk` command not found after `npm install -g aws-cdk`**
+- The global npm directory may not be on your PATH. Fix with:
+  ```sh
+  mkdir -p ~/.npm-global
+  npm config set prefix ~/.npm-global
+  echo 'export PATH=$HOME/.npm-global/bin:$PATH' >> ~/.zshrc
+  source ~/.zshrc
+  ```
+
+---
 
 ## Resources
 
 - [A Journey into Crafting an Award-Winning Gen-AI Serverless App with AWS](https://www.linkedin.com/feed/update/urn:li:activity:7168621188091469826/)
-- Building a personalized GenAI webapp | Serverless Office Hours [YouTube](https://www.youtube.com/watch?v=D1_ygMC-roc&t=2320s&ab_channel=ServerlessLand) | [Twitch](https://www.twitch.tv/videos/2145622183) | [LinkedIn](https://www.linkedin.com/events/buildingapersonalizedgenaiwebap7194410511076126720/theater/)
+- Serverless Office Hours — Building a personalized GenAI webapp: [YouTube](https://www.youtube.com/watch?v=D1_ygMC-roc&t=2320s&ab_channel=ServerlessLand) | [Twitch](https://www.twitch.tv/videos/2145622183) | [LinkedIn](https://www.linkedin.com/events/buildingapersonalizedgenaiwebap7194410511076126720/theater/)
+
+---
 
 ## License
 

@@ -14,7 +14,7 @@ import {
   Fn,
   aws_secretsmanager as secretsmanager,
   SecretValue,
-  StackProps,  
+  StackProps,
   DockerImage,
 } from "aws-cdk-lib";
 import { IFunction, Tracing } from "aws-cdk-lib/aws-lambda";
@@ -49,16 +49,14 @@ export class FoodAnalyzerStack extends Stack {
     const powerToolsLayer = lambda.LayerVersion.fromLayerVersionArn(
       this,
       "powertools-layer",
-      `arn:aws:lambda:${
-        Stack.of(this).region
+      `arn:aws:lambda:${Stack.of(this).region
       }:017000801446:layer:AWSLambdaPowertoolsPythonV2:60`
     );
 
     const powerToolsTypeScriptLayer = lambda.LayerVersion.fromLayerVersionArn(
       this,
       "powertools-layer-ts",
-      `arn:aws:lambda:${
-        Stack.of(this).region
+      `arn:aws:lambda:${Stack.of(this).region
       }:094274105915:layer:AWSLambdaPowertoolsTypeScriptV2:2`
     );
 
@@ -74,7 +72,7 @@ export class FoodAnalyzerStack extends Stack {
     new CfnOutput(this, "openFoodFactsProductsTableNameOutput", {
       value: openFoodFactsProductsTable.tableName,
     });
-    
+
 
     const productsTable = new dynamodb.Table(this, "ProductsTable", {
       partitionKey: {
@@ -220,7 +218,7 @@ export class FoodAnalyzerStack extends Stack {
             ],
           },
         }),
-        memorySize: 10240,
+        memorySize: 3008,
         role: lambdaRole,
         layers: [powerToolsLayer],
         tracing: Tracing.ACTIVE,
@@ -234,6 +232,7 @@ export class FoodAnalyzerStack extends Stack {
           LANGUAGE: "French",
           PRODUCT_TABLE_NAME: productsTable.tableName,
           OPEN_FOOD_FACTS_TABLE_NAME: openFoodFactsProductsTable.tableName,
+          USDA_API_KEY: "ZKXNqyZM2pVxFXy9svTdnAEXrBoLOOPKycPaS9jA",
         },
       }
     );
@@ -279,7 +278,7 @@ export class FoodAnalyzerStack extends Stack {
         runtime: lambda.Runtime.PYTHON_3_14,
         handler: "index.handler",
         code: lambda.Code.fromAsset("lambda/recipe_image_ingredients"),
-        memorySize: 10240,
+        memorySize: 3008,
         role: lambdaRole,
         layers: [powerToolsLayer],
         tracing: Tracing.ACTIVE,
@@ -324,7 +323,7 @@ export class FoodAnalyzerStack extends Stack {
         runtime: lambda.Runtime.PYTHON_3_14,
         handler: "index.handler",
         code: lambda.Code.fromAsset("lambda/recipe_proposals"),
-        memorySize: 10240,
+        memorySize: 3008,
         role: lambdaRole,
         layers: [powerToolsLayer],
         tracing: Tracing.ACTIVE,
@@ -368,7 +367,7 @@ export class FoodAnalyzerStack extends Stack {
       runtime: lambda.Runtime.PYTHON_3_14,
       handler: "index.handler",
       code: lambda.Code.fromAsset("lambda/barcode_image"),
-      memorySize: 10240, // 10240 MB
+      memorySize: 3008,
       timeout: Duration.minutes(5),
       role: basicLambdaRole,
       layers: [powerToolsLayer],
@@ -555,8 +554,7 @@ export class FoodAnalyzerStack extends Stack {
         effect: iam.Effect.ALLOW,
         actions: ["secretsmanager:GetSecretValue"],
         resources: [
-          `arn:aws:secretsmanager:${Stack.of(this).region}:${
-            Stack.of(this).account
+          `arn:aws:secretsmanager:${Stack.of(this).region}:${Stack.of(this).account
           }:secret:FoodAnalyzerSecret*`,
         ],
       })
@@ -721,7 +719,7 @@ export class FoodAnalyzerStack extends Stack {
 
 
 
-  const loadDatabase = new LoadDatabase(this, "LoadSF", openFoodFactsProductsTable, this.stackName);
+    const loadDatabase = new LoadDatabase(this, "LoadSF", openFoodFactsProductsTable, this.stackName);
 
   }
 

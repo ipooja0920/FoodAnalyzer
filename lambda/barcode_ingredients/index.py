@@ -483,9 +483,97 @@ def get_product_from_open_food_facts_db(product_code):
         logger.error("Error while getting the Product from get_product_from_open_food_facts_db table", e)
         return None
     
+def make_usda_api_request(product_code: str) -> Optional[Dict[str, Any]]:
+    """
+    Fallback: search USDA FoodData Central by UPC barcode.
+    Returns a dict shaped like an Open Food Facts product response, or None if not found.
+    """
+    api_key = os.environ.get('USDA_API_KEY')
+    if not api_key:
+        logger.warning("USDA_API_KEY not set, skipping USDA fallback")
+        return None
+
+    url = "https://api.nal.usda.gov/fdc/v1/foods/search"
+    params = {
+        "query": product_code,
+        "dataType": "Branded",
+        "api_key": api_key,
+        "pageSize": 5,
+    }
+
+    try:
+        response = requests.get(url, params=params, timeout=5)
+        response.raise_for_status()
+        data = response.json()
+
+        foods = data.get("foods", [])
+        if not foods:
+            logger.debug(f"USDA: no results for {product_code}")
+            return None
+
+        # Prefer exact UPC match, otherwise use first result
+        food = next((f for f in foods if f.get("gtinUpc") == product_code), foods[0])
+
+        ingredients_text = food.get("ingredients", "")
+        if not ingredients_text:
+            logger.debug("USDA: product found but has no ingredients text")
+            return None
+
+        # Map USDA nutrient IDs → Open Food Facts field names
+        NUTRIENT_MAP = {
+            1008: "energy-kcal_100g",
+            1003: "proteins_100g",
+            1004: "fat_100g",
+            1258: "saturated-fat_100g",
+            1005: "carbohydrates_100g",
+            2000: "sugars_100g",
+            1079: "fiber_100g",
+            1093: "sodium_100g",
+        }
+
+        nutriments = {}
+        for nutrient in food.get("foodNutrients", []):
+            nid = nutrient.get("nutrientId")
+            if nid in NUTRIENT_MAP and nutrient.get("value") is not None:
+                nutriments[NUTRIENT_MAP[nid]] = nutrient["value"]
+
+        # Derive salt from sodium (sodium in mg → salt in g: * 2.5 / 1000)
+        if "sodium_100g" in nutriments:
+            nutriments["salt_100g"] = round(nutriments["sodium_100g"] * 2.5 / 1000, 4)
+
+        logger.info(f"USDA fallback succeeded for product {product_code}")
+
+        # Return in the same shape as Open Food Facts so downstream code is unchanged
+        return {
+            "product": {
+                "product_name": food.get("description", ""),
+                "ingredients_text": ingredients_text,
+                "additives_tags": [],
+                "allergens_tags": [],
+                "nutriments": nutriments,
+                "labels_tags": [],
+                "categories": food.get("foodCategory", ""),
+                "nova_group": None,
+                "nutriscore_grade": None,
+                "ecoscore_grade": None,
+                "brands": food.get("brandOwner", ""),
+                "image_small_url": None,
+                "image_thumb_url": None,
+            }
+        }
+
+    except requests.RequestException as e:
+        logger.warning(f"USDA API request failed: {e}")
+        return None
+    except Exception as e:
+        logger.warning(f"USDA API unexpected error: {e}")
+        return None
+
+
 def fetch_new_product(product_code, language):
     """
     Fetches product information from the local table, if not found call the API using the provided product code.
+    Falls back to USDA FoodData Central if Open Food Facts has no result.
 
     Args:
         product_code (str): The code of the product to fetch.
@@ -498,8 +586,16 @@ def fetch_new_product(product_code, language):
 
     response_data = get_product_from_open_food_facts_db(product_code)
     if response_data is None:
-        logger.debug("Product not found in local table, trying the API")
-        response_data = make_api_request(product_code)
+        logger.debug("Product not found in local table, trying Open Food Facts API")
+        try:
+            response_data = make_api_request(product_code)
+        except (ProductNotFoundError, Exception) as e:
+            logger.debug(f"Open Food Facts failed ({e}), trying USDA fallback")
+            response_data = None
+
+    if response_data is None:
+        logger.debug("Trying USDA FoodData Central as fallback")
+        response_data = make_usda_api_request(product_code)
 
     if response_data is not None:
 
